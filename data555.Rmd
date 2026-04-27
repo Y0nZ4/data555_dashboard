@@ -1,0 +1,465 @@
+---
+title: "Blood Pressure Trends Before and After CoCM Enrollment"
+author: "Peicheng Ji"
+date: "`r Sys.Date()`"
+output:
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: scroll
+    theme: cosmo
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE
+)
+
+rm(list = ls(all.names = TRUE))
+
+library(tidyverse)
+library(readxl)
+library(plotly)
+library(htmlwidgets)
+library(flexdashboard)
+library(DT)
+
+# Replace these two links before submission
+github_repo_url <- "https://github.com/Y0nZ4/data555_dashboard.git"
+live_dashboard_url <- "YOUR_LIVE_DASHBOARD_URL_HERE"
+```
+
+```{r load-and-clean-data, include=FALSE}
+# Load data
+bpdata <- read_xlsx("BP_v2.xlsx")
+urdata <- read_xlsx("forhp-eligible-zips.xlsx")
+
+original_observations <- nrow(bpdata)
+original_patients <- n_distinct(bpdata$`Patient MRN`)
+
+# Remove records without usable BP values
+bpdata1 <- bpdata %>%
+  filter(!is.na(BP) & BP != "")
+
+# Parse BP into SBP and DBP
+bpdata2 <- bpdata1 %>%
+  mutate(BP1 = str_squish(BP)) %>%
+  extract(
+    BP1,
+    into = c("BP_sys", "BP_dia"),
+    regex = "(\\d{1,3})\\s*/\\s*(\\d{1,3})",
+    remove = FALSE,
+    convert = TRUE
+  )
+
+# Create rural / urban indicator using ZIP code
+urdata <- urdata %>%
+  mutate(ZIP_CODE = as.character(ZIP_CODE))
+
+bpdata3 <- bpdata2 %>%
+  mutate(
+    zip5 = str_sub(as.character(`Zip Code`), 1, 5),
+    area = if_else(zip5 %in% urdata$ZIP_CODE, "Rural", "Urban")
+  )
+
+# Clean race categories
+bpdata4 <- bpdata3 %>%
+  mutate(
+    `Patient Race` = case_when(
+      `Patient Race` %in% c("Other", "Other Race") ~ "Other",
+      `Patient Race` %in% c("Patient Refused", "Refused", "Unknown") ~ NA_character_,
+      TRUE ~ `Patient Race`
+    )
+  ) %>%
+  filter(!is.na(`Patient Race`))
+
+# Create one analytic race category per patient
+race_by_patient <- bpdata4 %>%
+  group_by(`Patient MRN`) %>%
+  summarise(
+    race_vec = list(unique(`Patient Race`)),
+    .groups = "drop"
+  ) %>%
+  rowwise() %>%
+  mutate(
+    spec_race = list(setdiff(race_vec, "Other")),
+    n_spec = length(spec_race),
+    analytic_race = case_when(
+      n_spec == 0 ~ NA_character_,
+      n_spec == 1 ~ spec_race[1],
+      n_spec >= 2 ~ "Multi Racial"
+    )
+  ) %>%
+  ungroup() %>%
+  select(`Patient MRN`, analytic_race)
+
+bpdata4.5 <- bpdata4 %>%
+  left_join(race_by_patient, by = "Patient MRN") %>%
+  filter(!is.na(analytic_race)) %>%
+  mutate(`Patient Race` = analytic_race) %>%
+  select(-analytic_race)
+
+# Average BP measurements within the same patient, encounter, and BP documented date
+bpdata5 <- bpdata4.5 %>%
+  group_by(`Patient MRN`, PAT_ENC_CSN_ID, `BP DOCUMENTED DATE`) %>%
+  summarise(
+    BP_sys_mean = mean(BP_sys, na.rm = TRUE),
+    BP_dia_mean = mean(BP_dia, na.rm = TRUE),
+    `Patient Gender` = first(`Patient Gender`),
+    `Patient Age` = first(`Patient Age`),
+    `Zip Code` = first(`Zip Code`),
+    `Patient Race` = first(`Patient Race`),
+    `Patient Insurance` = first(`Patient Insurance`),
+    ENROLLEMENT_DATE = first(ENROLLEMENT_DATE),
+    DEPARTMENT_NAME = first(DEPARTMENT_NAME),
+    area = first(area),
+    black_binary = ifelse(`Patient Race` == "Black or African American", 1, 0),
+    .groups = "drop"
+  )
+
+# Align BP measurements relative to enrollment date
+bpdata5.5 <- bpdata5 %>%
+  mutate(
+    `BP DOCUMENTED DATE` = as.Date(`BP DOCUMENTED DATE`),
+    ENROLLEMENT_DATE = as.Date(ENROLLEMENT_DATE)
+  ) %>%
+  filter(!is.na(`BP DOCUMENTED DATE`), !is.na(ENROLLEMENT_DATE)) %>%
+  mutate(
+    days_rel_sym = as.integer(`BP DOCUMENTED DATE` - ENROLLEMENT_DATE),
+    enroll_label = case_when(
+      days_rel_sym < 0 ~ "Before enrollment",
+      days_rel_sym == 0 ~ "Enrollment day",
+      days_rel_sym > 0 ~ "After enrollment",
+      TRUE ~ NA_character_
+    ),
+    enroll_label = factor(
+      enroll_label,
+      levels = c("Before enrollment", "Enrollment day", "After enrollment")
+    ),
+    age_cat = cut(
+      `Patient Age`,
+      breaks = c(0, 34, 44, 54, 64, Inf),
+      labels = c("<35", "35-44", "45-54", "55-64", "65+"),
+      right = TRUE
+    ),
+    race_group = case_when(
+      black_binary == 1 ~ "Black",
+      black_binary == 0 ~ "Non-Black",
+      TRUE ~ NA_character_
+    ),
+    week_raw = round(days_rel_sym / 7),
+    week = case_when(
+      is.na(days_rel_sym) ~ NA_integer_,
+      days_rel_sym == 0 ~ 0L,
+      days_rel_sym > 0 & week_raw == 0 ~ 1L,
+      days_rel_sym < 0 & week_raw == 0 ~ -1L,
+      TRUE ~ as.integer(week_raw)
+    )
+  )
+
+cleaned_observations <- nrow(bpdata5.5)
+cleaned_patients <- n_distinct(bpdata5.5$`Patient MRN`)
+```
+
+```{r create-summary-data, include=FALSE}
+# Weekly summaries by age group
+weekly_bp_age_all <- bpdata5.5 %>%
+  filter(!is.na(week), !is.na(age_cat)) %>%
+  group_by(week, age_cat) %>%
+  summarise(
+    n_sbp = n_distinct(`Patient MRN`[!is.na(BP_sys_mean)]),
+    sbp_mean = mean(BP_sys_mean, na.rm = TRUE),
+    sbp_sd = sd(BP_sys_mean, na.rm = TRUE),
+    sbp_lo = sbp_mean - sbp_sd,
+    sbp_hi = sbp_mean + sbp_sd,
+    n_dbp = n_distinct(`Patient MRN`[!is.na(BP_dia_mean)]),
+    dbp_mean = mean(BP_dia_mean, na.rm = TRUE),
+    dbp_sd = sd(BP_dia_mean, na.rm = TRUE),
+    dbp_lo = dbp_mean - dbp_sd,
+    dbp_hi = dbp_mean + dbp_sd,
+    .groups = "drop"
+  ) %>%
+  filter(week >= -13, week <= 13)
+
+# Weekly summaries by race group
+weekly_race_all <- bpdata5.5 %>%
+  filter(!is.na(week), !is.na(race_group)) %>%
+  group_by(week, race_group) %>%
+  summarise(
+    n_sbp = n_distinct(`Patient MRN`[!is.na(BP_sys_mean)]),
+    sbp_mean = mean(BP_sys_mean, na.rm = TRUE),
+    sbp_sd = sd(BP_sys_mean, na.rm = TRUE),
+    sbp_lo = sbp_mean - sbp_sd,
+    sbp_hi = sbp_mean + sbp_sd,
+    n_dbp = n_distinct(`Patient MRN`[!is.na(BP_dia_mean)]),
+    dbp_mean = mean(BP_dia_mean, na.rm = TRUE),
+    dbp_sd = sd(BP_dia_mean, na.rm = TRUE),
+    dbp_lo = dbp_mean - dbp_sd,
+    dbp_hi = dbp_mean + dbp_sd,
+    .groups = "drop"
+  ) %>%
+  filter(week >= -13, week <= 13) %>%
+  mutate(
+    race_group = factor(race_group, levels = c("Black", "Non-Black"))
+  )
+```
+
+```{r plotting-functions, include=FALSE}
+# Helper function for interactive BP trend plots
+make_bp_plot <- function(data, group_col, group_label, outcome, mean_col, lo_col, hi_col, n_col, title, y_limits) {
+  
+  plot_data <- data %>%
+    mutate(
+      tooltip = paste0(
+        group_label, ": ", .data[[group_col]],
+        "<br>Week relative to enrollment: ", week,
+        "<br>Mean ", outcome, ": ", round(.data[[mean_col]], 1), " mmHg",
+        "<br>", outcome, " SD band: ", round(.data[[lo_col]], 1), " to ", round(.data[[hi_col]], 1), " mmHg",
+        "<br>Patient N: ", .data[[n_col]]
+      )
+    )
+  
+  p <- ggplot(plot_data, aes(x = week)) +
+    geom_ribbon(
+      aes(
+        ymin = .data[[lo_col]],
+        ymax = .data[[hi_col]],
+        fill = .data[[group_col]],
+        group = .data[[group_col]]
+      ),
+      alpha = 0.12,
+      color = NA,
+      show.legend = FALSE
+    ) +
+    geom_line(
+      aes(
+        y = .data[[mean_col]],
+        color = .data[[group_col]],
+        group = .data[[group_col]],
+        text = tooltip
+      ),
+      linewidth = 0.8
+    ) +
+    geom_vline(xintercept = 0, linetype = "dashed") +
+    coord_cartesian(ylim = y_limits) +
+    labs(
+      title = title,
+      x = "Weeks Relative to Enrollment",
+      y = paste0("Mean ", outcome, " (mmHg)"),
+      color = group_label
+    ) +
+    theme_bw() +
+    theme(
+      panel.grid.minor = element_blank(),
+      plot.title = element_text(size = 14, face = "bold"),
+      axis.title = element_text(size = 11),
+      legend.title = element_text(size = 10),
+      legend.text = element_text(size = 9)
+    )
+  
+  ggplotly(p, tooltip = "text") %>%
+    layout(
+      hovermode = "closest",
+      legend = list(orientation = "h", x = 0, y = -0.25)
+    ) %>%
+    config(responsive = TRUE, displayModeBar = TRUE)
+}
+
+# Four interactive widgets
+p_sbp_age_int <- make_bp_plot(
+  data = weekly_bp_age_all,
+  group_col = "age_cat",
+  group_label = "Age Group",
+  outcome = "SBP",
+  mean_col = "sbp_mean",
+  lo_col = "sbp_lo",
+  hi_col = "sbp_hi",
+  n_col = "n_sbp",
+  title = "Mean Systolic Blood Pressure by Age Group",
+  y_limits = c(100, 180)
+)
+
+p_sbp_race_int <- make_bp_plot(
+  data = weekly_race_all,
+  group_col = "race_group",
+  group_label = "Race Group",
+  outcome = "SBP",
+  mean_col = "sbp_mean",
+  lo_col = "sbp_lo",
+  hi_col = "sbp_hi",
+  n_col = "n_sbp",
+  title = "Mean Systolic Blood Pressure by Race Group",
+  y_limits = c(100, 180)
+)
+
+p_dbp_age_int <- make_bp_plot(
+  data = weekly_bp_age_all,
+  group_col = "age_cat",
+  group_label = "Age Group",
+  outcome = "DBP",
+  mean_col = "dbp_mean",
+  lo_col = "dbp_lo",
+  hi_col = "dbp_hi",
+  n_col = "n_dbp",
+  title = "Mean Diastolic Blood Pressure by Age Group",
+  y_limits = c(45, 120)
+)
+
+p_dbp_race_int <- make_bp_plot(
+  data = weekly_race_all,
+  group_col = "race_group",
+  group_label = "Race Group",
+  outcome = "DBP",
+  mean_col = "dbp_mean",
+  lo_col = "dbp_lo",
+  hi_col = "dbp_hi",
+  n_col = "n_dbp",
+  title = "Mean Diastolic Blood Pressure by Race Group",
+  y_limits = c(45, 120)
+)
+```
+
+Dashboard
+=====================================
+
+Row {data-height=170}
+-------------------------------------
+
+### Project Overview
+
+This dashboard explores systolic blood pressure (SBP) and diastolic blood pressure (DBP) trends before and after enrollment in the Collaborative Care Model (CoCM). The main research question is whether blood pressure patterns differ across age and race groups over time.
+
+`r paste0("[View Source Code on GitHub](", github_repo_url, ")")`
+
+### How to Read the Dashboard
+
+The dashed vertical line represents week 0, which is the enrollment week. Users can hover over each line to see the subgroup, week relative to enrollment, mean blood pressure, SD band, and patient sample size.
+
+Row
+-------------------------------------
+
+### Mean SBP by Age Group
+
+```{r sbp-age-widget}
+p_sbp_age_int
+```
+
+### Mean SBP by Race Group
+
+```{r sbp-race-widget}
+p_sbp_race_int
+```
+
+Row
+-------------------------------------
+
+### Mean DBP by Age Group
+
+```{r dbp-age-widget}
+p_dbp_age_int
+```
+
+### Mean DBP by Race Group
+
+```{r dbp-race-widget}
+p_dbp_race_int
+```
+
+Row {data-height=160}
+-------------------------------------
+
+### Why This Dashboard Matters
+
+Blood pressure is an important cardiovascular health indicator, and tracking changes around CoCM enrollment may help identify whether patient subgroups experience different patterns over time. This dashboard supports exploratory review of subgroup trends and can help guide future clinical or program-level questions.
+
+Dataset Description
+=====================================
+
+Row
+-------------------------------------
+
+### Data Source and Study Population
+
+This dashboard uses electronic health record data from patients enrolled in the Collaborative Care Model program at Grady Memorial Hospital in Georgia. The analytic dataset includes blood pressure records with documented systolic blood pressure, diastolic blood pressure, enrollment date, age, race, and other demographic information. Blood pressure measurements were aligned by week relative to each patient’s enrollment date, where week 0 represents the enrollment week. The study population includes enrolled patients with valid blood pressure and demographic information after data cleaning. Because the dataset contains confidential clinical information, the raw patient-level data are not publicly shared.
+
+### Dataset Summary
+
+```{r dataset-summary-table}
+dataset_summary <- tibble(
+  Measure = c(
+    "Original observations",
+    "Original patients",
+    "Cleaned encounter-date observations",
+    "Cleaned patients",
+    "Time window used in plots"
+  ),
+  Value = c(
+    format(original_observations, big.mark = ","),
+    format(original_patients, big.mark = ","),
+    format(cleaned_observations, big.mark = ","),
+    format(cleaned_patients, big.mark = ","),
+    "13 weeks before to 13 weeks after enrollment"
+  )
+)
+
+DT::datatable(
+  dataset_summary,
+  rownames = FALSE,
+  options = list(
+    pageLength = 5,
+    dom = "t",
+    autoWidth = TRUE
+  ),
+  colnames = c("Measure", "Value")
+)
+```
+
+### Notes on Data Processing
+
+```{r processing-summary-table}
+processing_summary <- tibble(
+  Step = c(
+    "BP parsing",
+    "Race cleaning",
+    "Encounter-date averaging",
+    "Time alignment",
+    "Subgroup summaries"
+  ),
+  Description = c(
+    "The original BP field was separated into SBP and DBP.",
+    "Race values were cleaned and summarized into one analytic race value per patient.",
+    "SBP and DBP were averaged within the same patient, encounter, and BP documented date.",
+    "Each BP measurement was converted into days and weeks relative to enrollment date.",
+    "Weekly mean SBP and DBP were summarized by age group and race group."
+  )
+)
+
+DT::datatable(
+  processing_summary,
+  rownames = FALSE,
+  options = list(
+    pageLength = 5,
+    dom = "tip",
+    autoWidth = TRUE
+  ),
+  colnames = c("Processing Step", "Description")
+)
+```
+
+Links
+=====================================
+
+Row
+-------------------------------------
+
+### Submission Links
+
+`r paste0("[Live Dashboard](", live_dashboard_url, ")")`
+
+`r paste0("[GitHub Repository with Source Code](", github_repo_url, ")")`
+
+### README Reminder
+
+Before submitting, make sure the GitHub repository includes a README file with the project overview, research question, dashboard link, source code description, data description, and two-sentence real-world importance statement.
