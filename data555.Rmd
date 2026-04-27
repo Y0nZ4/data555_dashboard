@@ -259,12 +259,49 @@ make_bp_plot <- function(data, group_col, group_label, outcome, mean_col, lo_col
       legend.text = element_text(size = 9)
     )
   
-  ggplotly(p, tooltip = "text") %>%
-    layout(
-      hovermode = "closest",
-      legend = list(orientation = "h", x = 0, y = -0.25)
-    ) %>%
-    config(responsive = TRUE, displayModeBar = TRUE)
+  p_int <- ggplotly(p, tooltip = "text") %>%
+  layout(
+    hovermode = "closest",
+    legend = list(orientation = "h", x = 0, y = -0.25)
+  ) %>%
+  config(responsive = TRUE, displayModeBar = TRUE)
+
+for (i in seq_along(p_int$x$data)) {
+  nm <- p_int$x$data[[i]]$name
+  
+  if (!is.null(nm)) {
+    nm <- gsub("^\\(", "", nm)
+    nm <- gsub(",1\\)$", "", nm)
+    nm <- gsub("\\)$", "", nm)
+    
+    p_int$x$data[[i]]$name <- nm
+    
+    if (!is.null(p_int$x$data[[i]]$legendgroup)) {
+      lg <- p_int$x$data[[i]]$legendgroup
+      lg <- gsub("^\\(", "", lg)
+      lg <- gsub(",1\\)$", "", lg)
+      lg <- gsub("\\)$", "", lg)
+      p_int$x$data[[i]]$legendgroup <- lg
+    }
+  }
+}
+
+seen <- character(0)
+
+for (i in seq_along(p_int$x$data)) {
+  nm <- p_int$x$data[[i]]$name
+  
+  if (!is.null(nm) && nzchar(nm)) {
+    if (nm %in% seen) {
+      p_int$x$data[[i]]$showlegend <- FALSE
+    } else {
+      seen <- c(seen, nm)
+      p_int$x$data[[i]]$showlegend <- TRUE
+    }
+  }
+}
+
+p_int
 }
 
 # Four interactive widgets
@@ -382,7 +419,7 @@ Row {data-height=260}
 
 ### Data Source and Study Population
 
-This dashboard uses electronic health record data from patients enrolled in the Collaborative Care Model program at Grady Memorial Hospital in Georgia. The analytic dataset includes blood pressure records with documented systolic blood pressure, diastolic blood pressure, enrollment date, age, race, and other demographic information. Blood pressure measurements were aligned by week relative to each patient’s enrollment date, where week 0 represents the enrollment week. The study population includes enrolled patients with valid blood pressure and demographic information after data cleaning. Because the dataset contains confidential clinical information, the raw patient-level data are not publicly shared.
+This dashboard uses electronic health record data from patients enrolled in the Collaborative Care Model program at Grady Memorial Hospital in Georgia. The analytic dataset includes blood pressure records with documented systolic blood pressure, diastolic blood pressure, enrollment date, age, race, and other demographic information. Blood pressure records were collected from January 11, 2021 to January 14, 2025, and measurements were aligned by week relative to each patient’s enrollment date. The study population includes enrolled patients with valid blood pressure and demographic information after data cleaning, and the dashboard displays trends from 13 weeks before to 13 weeks after enrollment. Because the dataset contains confidential clinical information, the raw patient-level data are not publicly shared.
 
 Row {data-height=300}
 -------------------------------------
