@@ -377,12 +377,15 @@ Blood pressure is an important cardiovascular health indicator, and tracking cha
 Dataset Description
 =====================================
 
-Row
+Row {data-height=260}
 -------------------------------------
 
 ### Data Source and Study Population
 
 This dashboard uses electronic health record data from patients enrolled in the Collaborative Care Model program at Grady Memorial Hospital in Georgia. The analytic dataset includes blood pressure records with documented systolic blood pressure, diastolic blood pressure, enrollment date, age, race, and other demographic information. Blood pressure measurements were aligned by week relative to each patient’s enrollment date, where week 0 represents the enrollment week. The study population includes enrolled patients with valid blood pressure and demographic information after data cleaning. Because the dataset contains confidential clinical information, the raw patient-level data are not publicly shared.
+
+Row {data-height=300}
+-------------------------------------
 
 ### Dataset Summary
 
@@ -409,16 +412,17 @@ DT::datatable(
   rownames = FALSE,
   options = list(
     pageLength = 5,
-    dom = "t",
+    paging = FALSE,
+    searching = FALSE,
+    info = FALSE,
+    scrollX = TRUE,
     autoWidth = TRUE
   ),
   colnames = c("Measure", "Value")
 )
 ```
 
-### Notes on Data Processing
-
-```{r processing-summary-table}
+```{r}
 processing_summary <- tibble(
   Step = c(
     "BP parsing",
@@ -441,7 +445,10 @@ DT::datatable(
   rownames = FALSE,
   options = list(
     pageLength = 5,
-    dom = "tip",
+    paging = FALSE,
+    searching = FALSE,
+    info = FALSE,
+    scrollX = TRUE,
     autoWidth = TRUE
   ),
   colnames = c("Processing Step", "Description")
@@ -451,7 +458,7 @@ DT::datatable(
 Links
 =====================================
 
-Row
+Row {data-height=180}
 -------------------------------------
 
 ### Submission Links
@@ -460,6 +467,6 @@ Row
 
 `r paste0("[GitHub Repository with Source Code](", github_repo_url, ")")`
 
-### README Reminder
+### Project Repository
 
-Before submitting, make sure the GitHub repository includes a README file with the project overview, research question, dashboard link, source code description, data description, and two-sentence real-world importance statement.
+The GitHub repository contains the dashboard source code, the generated HTML dashboard file, and a README file describing the project background, data source, dashboard link, and real-world importance.
