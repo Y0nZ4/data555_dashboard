@@ -10,7 +10,7 @@ How do blood pressure trends vary across age and race groups before and after Co
 
 ## Dashboard Link
 
-[Live Dashboard](PASTE_YOUR_LIVE_DASHBOARD_LINK_HERE)
+[Live Dashboard]https://y0nz4.github.io/data555_dashboard/
 
 ## Source Code
 

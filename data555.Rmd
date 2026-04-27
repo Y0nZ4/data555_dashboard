@@ -28,7 +28,7 @@ library(DT)
 
 # Replace these two links before submission
 github_repo_url <- "https://github.com/Y0nZ4/data555_dashboard.git"
-live_dashboard_url <- "YOUR_LIVE_DASHBOARD_URL_HERE"
+live_dashboard_url <- "https://y0nz4.github.io/data555_dashboard/"
 ```
 
 ```{r load-and-clean-data, include=FALSE}
